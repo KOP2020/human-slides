@@ -29,8 +29,8 @@ The skill needs the `pptx` skill for writing and rendering the file.
 | Path | What it is |
 |---|---|
 | `SKILL.md` | The loop (render, compare, change, look again) and the differences found so far |
-| `references/human/` | Slides people made: a Zhejiang University thesis template and a Peking University group-meeting template |
-| `references/before-after/` | Four pairs from the original project, each with what was wrong on the left |
+| `references/human/` | Slides people made: a Zhejiang University thesis template and pages of a Peking University group-meeting template, one per layout structure |
+| `references/before-after/` | Seven pairs, each with what was wrong on the left: box style in the first four, page structure and empty space in the rest |
 | `assets/cityu/` | CityU logo, cover image, and `starter.js`, a small pptxgenjs file with the CityU frame and a few helpers |
 
 ![before and after](references/before-after/2-boxes-follow-text.jpg)

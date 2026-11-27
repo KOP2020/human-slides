@@ -104,6 +104,93 @@ const tableHead = t => ({ text: t, options: { bold: true, color: "FFFFFF", fill:
 const TABLE = { fontFace: FONT, fontSize: 13, color: INK, rowH: 0.45, fill: { color: G1 }, border: { type: "solid", color: "FFFFFF", pt: 1 }, margin: [2, 6, 2, 6], valign: "middle" };
 const CHART = { catAxisLabelColor: INK, valAxisLabelColor: G4, catAxisLabelFontFace: FONT, valAxisLabelFontFace: FONT, catAxisLabelFontSize: 11, valAxisLabelFontSize: 10, dataLabelFontFace: FONT, dataLabelFontSize: 10, dataLabelColor: INK, legendFontFace: FONT, legendFontSize: 11, legendColor: INK, valGridLine: { color: "E6E6E6", size: 0.5 }, catGridLine: { style: "none" } };
 
+// ---- the page runs to BOTTOM. If the lowest object on a content slide ends well above it, the slide
+// needs more mass (a figure, a drawn diagram, a bottom bar, larger text), not taller empty boxes.
+const BOTTOM = 6.9;
+const RECT = pres.shapes.RECTANGLE;
+
+// ---- number tag: a solid square with "01", "02" in white
+function numTag(s, x, y, num, d = 0.5) {
+  s.addShape(RECT, { x, y, w: d, h: d, fill: { color: M }, line: { color: M, width: 1 } });
+  s.addText(num, { x, y, w: d, h: d, fontFace: FONT, fontSize: Math.round(d * 32), bold: true, color: "FFFFFF", align: "center", valign: "middle", margin: 0, isTextBox: true });
+}
+
+// ---- fading label: solid on the left, fading out to the right, label in white over the solid part.
+// The PKU template puts one of these above a block instead of a full header bar. The fade is a small
+// PNG made here (stacked transparent rectangles show bands; a real gradient does not).
+function fadePng(hex) {
+  const zlib = require("zlib"), w = 256, h = 1, [r, g, b] = [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16));
+  const raw = Buffer.alloc((w * 4 + 1) * h);
+  for (let x = 0; x < w; x++) { const a = x < 64 ? 255 : Math.round(255 * Math.pow(1 - (x - 64) / 192, 1.6)); raw.set([r, g, b, a], 1 + x * 4); }
+  const crcT = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = buf => { let c = 0xffffffff; for (const v of buf) c = crcT[(c ^ v) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type, data) => { const len = Buffer.alloc(4), td = Buffer.concat([Buffer.from(type), data]), c = Buffer.alloc(4); len.writeUInt32BE(data.length); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr.set([8, 6, 0, 0, 0], 8);
+  return "image/png;base64," + Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]).toString("base64");
+}
+const FADE = fadePng(M);
+function fadeLabel(s, x, y, w, h, text, num) {
+  s.addImage({ data: FADE, x, y, w, h });
+  let tx = x + 0.16;
+  if (num) { numTag(s, x, y, num, h); tx = x + h + 0.14; }
+  s.addText(text, { x: tx, y, w: w - (tx - x), h, fontFace: FONT, fontSize: 16, bold: true, color: "FFFFFF", valign: "middle", margin: 0, isTextBox: true });
+}
+
+// ---- figure panel: an image (paper figure, screenshot, photo) in a thin frame, caption underneath.
+// Figures are what fill a human slide; ask the user for them when the notes have none.
+function figure(s, x, y, w, h, img, caption) {
+  const ch = caption ? 0.42 : 0;
+  s.addShape(RECT, { x, y, w, h, fill: { color: "FFFFFF" }, line: { color: BORDER, width: 1 } });
+  s.addImage({ path: img, x: x + 0.1, y: y + 0.1, w: w - 0.2, h: h - 0.2 - ch, sizing: { type: "contain", w: w - 0.2, h: h - 0.2 - ch } });
+  if (caption) s.addText(caption, { x: x + 0.1, y: y + h - ch - 0.05, w: w - 0.2, h: ch, fontFace: FONT, fontSize: 13, color: M, bold: true, align: "center", valign: "middle", margin: 0, isTextBox: true });
+}
+
+// ---- numbered points: rows that share the height between y and y+h, each a tinted strip with a
+// number tag on the left. Use beside a figure ("figure left, conclusions right").
+function points(s, x, y, w, h, items, size = 16) {
+  const gap = 0.22, rh = (h - gap * (items.length - 1)) / items.length;
+  items.forEach((t, i) => {
+    const ry = y + i * (rh + gap);
+    s.addShape(RECT, { x, y: ry, w, h: rh, fill: { color: TINT }, line: { color: TINT, width: 0 } });
+    s.addShape(RECT, { x, y: ry, w: 0.07, h: rh, fill: { color: M }, line: { color: M, width: 0 } });
+    numTag(s, x + 0.25, ry + (rh - 0.5) / 2, String(i + 1).padStart(2, "0"));
+    s.addText(t, { x: x + 0.95, y: ry, w: w - 1.15, h: rh, fontFace: FONT, fontSize: size, color: INK, valign: "middle", margin: 0, isTextBox: true, lineSpacingMultiple: LSM });
+  });
+}
+
+// ---- timeline: a thick line across the page, numbered nodes, boxes alternating above and below.
+// For a sequence of steps or periods; it spans the page, and each box still follows its own text.
+function timeline(s, items, top = 2.1) {
+  const n = items.length, ly = (top + BOTTOM) / 2, step = 12.33 / n, avail = ly - 0.55 - top;
+  const rows = [items.filter((_, i) => i % 2 === 0).length, items.filter((_, i) => i % 2 === 1).length];
+  s.addShape(RECT, { x: 0.3, y: ly - 0.06, w: 12.73, h: 0.12, fill: { color: M }, line: { color: M, width: 0 } });
+  items.forEach((it, i) => {
+    const cx = 0.5 + step * (i + 0.5), up = i % 2 === 0, k = rows[up ? 0 : 1], slot = (12.33 - 0.3 * (k - 1)) / k;
+    const sx = 0.5 + Math.floor(i / 2) * (slot + 0.3), bw = Math.min(slot, 4.3);
+    const bx = Math.max(sx, Math.min(sx + slot - bw, cx - bw / 2));
+    const bh = Math.max(0.85 * avail, Math.min(avail, estH([it.head], bw - 2 * PAD, 17) + estH([it.text], bw - 2 * PAD, 16) + 0.35));
+    const by = up ? ly - 0.55 - bh : ly + 0.55;
+    s.addShape(pres.shapes.LINE, { x: cx, y: up ? by + bh : ly, w: 0, h: 0.55, line: { color: M, width: 1.25 } });
+    s.addShape(pres.shapes.OVAL, { x: cx - 0.3, y: ly - 0.3, w: 0.6, h: 0.6, fill: { color: M }, line: { color: "FFFFFF", width: 2 } });
+    s.addText(String(i + 1).padStart(2, "0"), { x: cx - 0.3, y: ly - 0.3, w: 0.6, h: 0.6, fontFace: FONT, fontSize: 15, bold: true, color: "FFFFFF", align: "center", valign: "middle", margin: 0, isTextBox: true });
+    s.addShape(RECT, { x: bx, y: by, w: bw, h: bh, fill: { color: TINT }, line: { color: BORDER, width: 1 } });
+    s.addText([{ text: it.head, options: { bold: true, color: M, fontSize: 17, breakLine: true, paraSpaceAfter: 6 } }, { text: it.text, options: { color: INK, fontSize: 16 } }],
+      { x: bx + PAD, y: by + 0.14, w: bw - 2 * PAD, h: bh - 0.24, fontFace: FONT, valign: "top", margin: 0, isTextBox: true, lineSpacingMultiple: LSM });
+  });
+}
+
+// ---- bottom bar: one full-width solid bar for the slide's takeaway, ending at BOTTOM
+function bottomBar(s, text, label, h = 0.85) {
+  const y = BOTTOM - h;
+  s.addShape(RECT, { x: 0.5, y, w: 12.33, h, fill: { color: M }, line: { color: M, width: 1 } });
+  const lw = label ? 2.3 : 0;
+  if (label) {
+    s.addText(label, { x: 0.7, y, w: lw - 0.3, h, fontFace: FONT, fontSize: 17, bold: true, color: "FFFFFF", valign: "middle", margin: 0, isTextBox: true });
+    s.addShape(pres.shapes.LINE, { x: 0.5 + lw, y: y + 0.18, w: 0, h: h - 0.36, line: { color: "FFFFFF", width: 1 } });
+  }
+  s.addText(text, { x: 0.75 + lw, y, w: 11.85 - lw, h, fontFace: FONT, fontSize: 16, color: "FFFFFF", valign: "middle", margin: 0, isTextBox: true, lineSpacingMultiple: LSM });
+}
+
 // ================= sample slides: replace with the real content =================
 let s = pres.addSlide();
 coverBase(s);
@@ -131,6 +218,17 @@ header(s, "3.1", "A chart with its numbers", "What the chart shows.");
 s.addChart(pres.charts.BAR, [{ name: "Series A", labels: ["2022", "2023", "2024", "2025"], values: [4, 9, 15, 22] }, { name: "Series B", labels: ["2022", "2023", "2024", "2025"], values: [12, 13, 14, 12] }],
   Object.assign({ x: 0.4, y: 2.0, w: 8.6, h: 4.85, barDir: "col", barGrouping: "clustered", chartColors: [M, OR], showLegend: true, legendPos: "t" }, CHART));
 s.addTable([[tableHead("Year"), tableHead("A"), tableHead("B")], ["2024", "15", "14"], ["2025", "22", "12"]], Object.assign({ x: 9.4, y: 2.1, w: 3.4, colW: [1.4, 1.0, 1.0] }, TABLE));
+
+s = pres.addSlide({ masterName: "SEC3" });
+header(s, "4.1", "Steps in order", "A sequence fills the page as a timeline; each box holds only its own text.");
+timeline(s, [{ head: "Step one", text: "What happens first." }, { head: "Step two", text: "What happens next." }, { head: "Step three", text: "What comes of it." }, { head: "Step four", text: "Where it goes wrong." }]);
+
+s = pres.addSlide({ masterName: "SEC3" });
+header(s, "4.2", "One figure, its findings", "Figure on the left, numbered findings on the right, takeaway in the bar.");
+s.addShape(RECT, { x: 0.5, y: 2.1, w: 6.2, h: 3.75, fill: { color: G1 }, line: { color: BORDER, width: 1 } }); // put figure(s, ...) here
+fadeLabel(s, 7.1, 2.1, 5.73, 0.5, "What the figure shows");
+points(s, 7.1, 2.8, 5.73, 3.05, ["First finding, with its number.", "Second finding.", "Third finding."]);
+bottomBar(s, "The sentence the audience should leave with.", "Takeaway");
 
 s = pres.addSlide();
 coverBase(s);
